@@ -15,6 +15,11 @@ button { font: inherit; cursor: pointer; }
 .brand { font-weight: 800; letter-spacing: .5px; }
 .iconbtn { background: transparent; border: 0; color: #fff; font-size: 24px; width: 40px; height: 40px; border-radius: 20px; }
 .iconbtn:active { background: rgba(255,255,255,.2); }
+.cloudbtn { position: relative; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border-radius: 50%; background: #fff; }
+.cloudbtn svg { width: 22px; height: 20px; display: block; }
+.cloudbtn i { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; background: #c7c7cc; border: 2px solid #fff; }
+.cloudbtn.on i { background: #25D366; } .cloudbtn.busy i { background: #ffcc00; } .cloudbtn.err i, .cloudbtn.off i { background: #111; }
+.banner { display: block; width: 100%; margin-bottom: 10px; padding: 10px 12px; border: 1px solid #f0c2ca; border-radius: 10px; background: #fff; color: var(--red); font-weight: 700; text-align: left; }
 
 main { max-width: 760px; margin: 0 auto; padding: 12px; }
 .empty { text-align: center; color: var(--muted); margin-top: 18vh; line-height: 1.6; }

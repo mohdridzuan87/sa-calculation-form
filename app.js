@@ -24,13 +24,15 @@
 
   /* ---------- storage ---------- */
   function load() { try { return JSON.parse(localStorage.getItem(STORE)) || []; } catch (e) { return []; } }
-  function saveAll(list) {
-    try { localStorage.setItem(STORE, JSON.stringify(list)); return true; }
+  function saveAll(list, noSync) {
+    try { localStorage.setItem(STORE, JSON.stringify(list)); if (!noSync) syncSoon(); return true; }
     catch (e) { toast("Could not save - phone storage is full."); return false; }
   }
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
   var forms = load();
   var current = null;
+  /* deleted forms stay as {id, updated, del:true} so a delete also reaches Google Drive and other phones */
+  function live() { return forms.filter(function (o) { return !o.del; }); }
 
   /* ---------- Toyota Malaysia model list + OTR prices (prices.json, refreshed on the 28th by GitHub Actions) ---------- */
   var PRICE_KEY = "sacalc.prices.v1";
@@ -72,7 +74,7 @@
       T("regdate", "Reg Date", { type: "date" }), { key: "model", label: "Model", type: "model" }] },
     { title: "2. Pricing", open: true, fields: [
       M("otr", "OTR Price w/out Insurance"), M("ins", "Insurance"), { calc: "totalSelling", label: "TOTAL SELLING PRICE", big: true },
-      M("loan", "Less Loan Amount"), M("sppn", "Less SPPN/MLM"), M("booking", "Less Booking"),
+      M("loan", "Less Loan Amount"), M("sppn", "Less SPPN/MLM"), { hint: "SPPN/MLM is the car rebate: it fills in when you pick the model. You can edit it." }, M("booking", "Less Booking"),
       M("dp1", "Less Downpayment - 1"), M("dp2", "Less Downpayment - 2"), M("dp3", "Less Downpayment - 3"),
       M("extra", "Less Extra Discounting"), M("broker_claims", "Broker Claims")] },
     { title: "3. Broker details", fields: [
@@ -175,6 +177,43 @@
     if (exact.length === 1) return exact[0].name;
     return hits.length === 1 ? hits[0].name : "";
   }
+  /* ---------- car rebate (-> "Less SPPN/MLM") from the monthly rebates.json of the Toyota loan calculator ---------- */
+  var REB_KEY = "sacalc.rebates.v1", REB_URL = "https://mohdridzuan87.github.io/toyota-loan-calculator/rebates.json";
+  var REB = { byGrade: {}, month: "" };
+  try { var cachedR = JSON.parse(localStorage.getItem(REB_KEY)); if (cachedR && cachedR.byGrade) REB = cachedR; } catch (e) { /* none yet */ }
+  var REB_ALIAS = { "corolla cross hybrid electric": "corolla cross hev", "hilux gr sport": "hilux gr sport 2.8 at 4wd" };
+  function loadRebates() {
+    fetch(REB_URL, { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : Promise.reject(); }).then(function (j) {
+      if (!j || !j.byGrade) return;
+      REB = { byGrade: j.byGrade, month: j.month || "" };
+      try { localStorage.setItem(REB_KEY, JSON.stringify(REB)); } catch (e) { /* ignore */ }
+    }).catch(function () { /* offline: keep cached rebates */ });
+  }
+  function rebateFor(model) {
+    var k = String(model || "").toLowerCase(); if (!k) return null;
+    k = REB_ALIAS[k] || k;
+    var hit = Object.keys(REB.byGrade).filter(function (g) { return g.toLowerCase() === k; })[0];
+    return hit === undefined ? null : Number(REB.byGrade[hit]) || null;
+  }
+  /* Fill SPPN/MLM with the model's rebate. Leaves it alone when you typed your own amount; clears the old auto amount when the new model has no rebate. */
+  function autoRebate(d, model, force) {
+    if (force) { d.sppn = ""; d.sppn_auto = ""; }
+    if (d.sppn && d.sppn !== d.sppn_auto) return;
+    var rb = rebateFor(model);
+    d.sppn = rb ? fmt2(rb) : ""; d.sppn_auto = d.sppn;
+  }
+  /* ---------- loan amount + insurance from the VSO Order of the same customer (localStorage "vso.orders.v1", same origin) ---------- */
+  function onlyLetters(s) { return String(s || "").toUpperCase().replace(/[^A-Z]/g, ""); }
+  function tail9(s) { var d = String(s || "").replace(/\D/g, ""); return d.length >= 8 ? d.slice(-9) : ""; }
+  function vsoFor(c) {
+    var list = []; try { list = JSON.parse(localStorage.getItem("vso.orders.v1")) || []; } catch (e) { /* none */ }
+    var n = onlyLetters(c.name), p = tail9(c.phone);
+    var hits = (Array.isArray(list) ? list : []).filter(function (o) {
+      var d = o && o.data; if (!d) return false;
+      return (p && tail9(d.tel_mobile) === p) || (n && onlyLetters(d.name) === n);
+    }).sort(function (a, b) { return (b.updated || 0) - (a.updated || 0); });
+    return hits[0] ? hits[0].data : null;
+  }
   function applyFu(sel) {
     var c = FU[Number(sel.value)]; if (sel.value === "" || !c || !current) return;
     var d = current.data, set = {}; try { set = JSON.parse(localStorage.getItem("fuc.settings")) || {}; } catch (e) { /* none */ }
@@ -188,8 +227,19 @@
     d.model = model || fuCar(c).toUpperCase();
     var mm = modelByName(model);
     if (mm) d.otr = fmt2(mm.otr);
+    autoRebate(d, model, true);
+    /* loan + net insurance (premium less NCD) come from the matching VSO order; they belong to this customer, so reset them first */
+    d.loan = ""; d.ins = "";
+    var v = vsoFor(c);
+    if (v) {
+      var loan = num(v.loan), ins = num(v.ins_prem) * (1 - num(v.ncd) / 100);
+      if (loan > 0) d.loan = fmt2(loan);
+      if (ins > 0) d.ins = fmt2(Math.round(ins * 100) / 100);
+    }
     fillForm(d); scheduleSave();
-    toast(model ? "Filled from Follow Up Cust" : "Filled. Check the model: no exact match in the price list.");
+    toast(!model ? "Filled. Check the model: no exact match in the price list."
+      : !v ? "Filled. No VSO order found for this customer, so loan and insurance are blank."
+      : "Filled from Follow Up Cust and VSO Order");
     sel.value = "";
   }
   addEventListener("storage", function (e) { if (e.key === "fuc.data") refreshFu(); });
@@ -241,6 +291,9 @@
     if (k === "model") {
       var mm2 = modelByName(t.value), otrIn = document.querySelector('[data-k="otr"]');
       if (mm2 && otrIn) { otrIn.value = fmt2(mm2.otr); current.data.otr = otrIn.value; }
+      var spIn = document.querySelector('[data-k="sppn"]');
+      autoRebate(current.data, t.value);
+      if (spIn) spIn.value = current.data.sppn || "";
     }
     refreshCalc(); scheduleSave();
   }
@@ -269,8 +322,12 @@
   }
   function renderList() {
     forms.sort(function (a, b) { return b.updated - a.updated; });
-    var box = $("orderList"); box.innerHTML = ""; $("emptyMsg").hidden = forms.length > 0;
-    forms.forEach(function (o) {
+    var box = $("orderList"); box.innerHTML = ""; var shown = live(); $("emptyMsg").hidden = shown.length > 0;
+    if (driveOn() && !window.Drive.connected()) {
+      var rb = el("button", { class: "banner", type: "button", text: "Reconnect Google Drive to sync" });
+      rb.addEventListener("click", function () { syncNow(true); }); box.appendChild(rb);
+    }
+    shown.forEach(function (o) {
       var d = o.data, c = compute(d);
       var info = el("div", { class: "info" }, [
         el("div", { class: "name", text: d.customer || "(no customer yet)" }),
@@ -286,13 +343,13 @@
       });
       del.addEventListener("click", function () {
         if (!confirm("Delete the form for " + (d.customer || "this customer") + "? This cannot be undone.")) return;
-        forms = forms.filter(function (x) { return x.id !== o.id; }); saveAll(forms); renderList();
+        o.del = true; o.updated = Date.now(); o.data = {}; saveAll(forms); renderList();
       });
       box.appendChild(card);
     });
   }
   function openForm(id) {
-    var o = forms.find(function (x) { return x.id === id; }); if (!o) return;
+    var o = forms.find(function (x) { return x.id === id && !x.del; }); if (!o) return;
     current = o;
     $("listView").hidden = true; $("editView").hidden = false; $("editBar").hidden = false;
     $("backBtn").hidden = false; $("title").textContent = "SA/Broker Commission Calculation"; document.querySelector(".brand").hidden = true;
@@ -300,10 +357,51 @@
   }
   function newForm() {
     var o = { id: uid(), updated: Date.now(), data: emptyForm() };
-    var last = forms[0] && forms[0].data;
+    var last = live()[0] && live()[0].data;
     if (last && last.sa) o.data.sa = last.sa;
     o.data.month = MONTHS[new Date().getMonth()] + " " + new Date().getFullYear();
     forms.unshift(o); saveAll(forms); openForm(o.id);
+  }
+
+  /* ---------- Google Drive sync (same way as Bill Of Sale): one file "Data SA Broker Comm Claim" in the Drive folder "SA Hub Data".
+     Forms merge by id, the newest edit wins; deletes sync too. The Google sign-in is shared with SA Hub and the other apps (same origin). ---------- */
+  var SYNCON = "sacalc.sync.on", SYNCMAIL = "sacalc.sync.mail";
+  var syncing = false, syncTimer = 0;
+  function driveOn() { return !!window.Drive && localStorage.getItem(SYNCON) === "1"; }
+  function setSync(st, tip) { var b = $("syncBtn"); if (b) { b.className = "iconbtn cloudbtn " + st; b.title = tip || ""; } }
+  function mergeRemote(remote) {
+    var map = {}; forms.forEach(function (o) { map[o.id] = o; });
+    (remote || []).forEach(function (r) {
+      if (!r || !r.id) return;
+      var m = map[r.id]; if (!m || (r.updated || 0) > (m.updated || 0)) map[r.id] = r;
+    });
+    forms = Object.keys(map).map(function (k) { return map[k]; });
+    saveAll(forms, true);
+    if (current) { var cur = forms.filter(function (o) { return o.id === current.id && !o.del; })[0]; if (cur) current = cur; }
+    if (!$("listView").hidden) renderList();
+  }
+  function syncNow(interactive) {
+    if (!window.Drive || syncing) return Promise.resolve();
+    syncing = true; setSync("busy", "Syncing...");
+    var D = window.Drive;
+    return D.getToken(!!interactive, localStorage.getItem(SYNCMAIL) || "", !!interactive).then(function () { return D.findFiles(); }).then(function (files) {
+      var f = files[0];
+      return (f ? D.read(f.id) : Promise.resolve(null)).then(function (data) {
+        mergeRemote(data && data.records);
+        var body = { app: "SA & Broker Comm Claim", saved: Date.now(), records: forms };
+        return f ? D.update(f.id, body) : D.create(body);
+      });
+    }).then(function () { return D.email().then(function (m) { if (m) localStorage.setItem(SYNCMAIL, m); }); })
+      .then(function () { localStorage.setItem(SYNCON, "1"); setSync("on", localStorage.getItem(SYNCMAIL) || "Synced"); toast("Synced with Google Drive"); })
+      .catch(function (e) {
+        setSync("err", "Sync failed");
+        toast(e && e.message === "AUTH_EXPIRED" ? "Reconnect Google Drive" : String(e && e.message || e));
+      })
+      .then(function () { syncing = false; });
+  }
+  function syncSoon() {
+    if (!driveOn() || !window.Drive.connected()) return;
+    clearTimeout(syncTimer); syncTimer = setTimeout(function () { syncNow(false); }, 1200);
   }
 
   /* ---------- PDF (A4 portrait, laid out like the paper form) ---------- */
@@ -390,8 +488,14 @@
   window.addEventListener("pagehide", saveCurrent);
   document.addEventListener("visibilitychange", function () { if (document.hidden) saveCurrent(); });
   if (location.hash === "#edit") history.replaceState(null, "", location.pathname);
+  $("syncBtn").addEventListener("click", function () { syncNow(true); });
+  setSync("off", "Google Drive sync");
   showList();
-  loadPrices();
+  loadPrices(); loadRebates();
+  if (driveOn()) {
+    setSync("busy", "Google...");
+    if (window.Drive.connected()) syncNow(false); else { setSync("off", "Reconnect Google Drive"); renderList(); }
+  }
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(function () {});
   window.__sa = { buildPdf: buildPdf, forms: function () { return forms; } };
 })();
