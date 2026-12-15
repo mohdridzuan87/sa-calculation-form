@@ -67,6 +67,7 @@
   var MONTHS = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"];
   var SECTIONS = [
     { title: "1. Customer & vehicle", open: true, fields: [
+      { type: "fu", label: "Fill from Follow Up Cust" },
       T("customer", "Customer"), T("sa", "SA"), { key: "month", label: "Month & Year", type: "monthyear" }, T("regno", "Reg No"),
       T("regdate", "Reg Date", { type: "date" }), { key: "model", label: "Model", type: "model" }] },
     { title: "2. Pricing", open: true, fields: [
@@ -108,6 +109,10 @@
       var msel = el("select", { "data-k": "model" });
       return el("label", { class: "f" }, [el("span", { text: f.label }), msel, el("div", { class: "hint", id: "priceNote" })]);
     }
+    if (f.type === "fu") {
+      return el("label", { class: "f" }, [el("span", { text: f.label }), el("select", { "data-fu": "1" }),
+        el("div", { class: "hint", id: "fuNote" })]);
+    }
     if (f.type === "select") {
       var sel = el("select", { "data-k": f.key });
       f.options.forEach(function (o) { sel.appendChild(el("option", { value: o, text: o || "- select -" })); });
@@ -132,6 +137,7 @@
       if (t.className === "mny" && current) { t.value = fmt2(t.value); current.data[t.getAttribute("data-k")] = t.value; refreshCalc(); scheduleSave(); }
     });
     form.addEventListener("change", function (e) {
+      if (e.target.getAttribute("data-fu")) { applyFu(e.target); return; }
       if (!e.target.getAttribute("data-my") || !current) return;
       var m = form.querySelector('[data-my="m"]').value, y = form.querySelector('[data-my="y"]').value;
       current.data.month = [m, y].filter(Boolean).join(" ");
@@ -139,9 +145,58 @@
     });
   }
 
+  /* ---------- customers from Follow Up Cust (same origin on github.io, so its localStorage "fuc.data" is shared) ---------- */
+  var FU = [];
+  function fuCar(c) {
+    var m = String(c.model || "").trim(), v = String(c.variant || "").trim();
+    return (v && m && v.toLowerCase().indexOf(m.toLowerCase()) === 0 ? v : [m, v].filter(Boolean).join(" "));
+  }
+  function fuRegNo(c) { return String(c.regNo || c.plate || "").toUpperCase(); }
+  function refreshFu() {
+    var sel = document.querySelector('[data-fu]'); if (!sel) return;
+    var db = null; try { db = JSON.parse(localStorage.getItem("fuc.data")); } catch (e) { /* none */ }
+    FU = (db && Array.isArray(db.customers) ? db.customers : []).filter(function (c) { return c && !c.deleted && c.name; })
+      .sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+    sel.innerHTML = "";
+    sel.appendChild(el("option", { value: "", text: FU.length ? "- choose a customer -" : "No Follow Up Cust list on this device" }));
+    FU.forEach(function (c, i) { sel.appendChild(el("option", { value: String(i), text: fuCar(c) ? c.name + " | " + fuCar(c) : c.name })); });
+    sel.disabled = !FU.length; sel.value = "";
+    var note = $("fuNote"); if (note) note.textContent = FU.length ? "Fills customer, reg no, reg date, month, SA and model. You can edit everything after." : "Open Follow Up Cust once on this phone, then come back.";
+  }
+  /* Follow Up Cust model + variant ("Vios" + "1.5G AT") -> price-list model name ("Vios 1.5G AT"); only when exactly one matches */
+  function matchModel(c) {
+    var want = String(fuCar(c)).toLowerCase().replace(/\btoyota\b/g, "").split(/[\s\/]+/).filter(Boolean);
+    if (!want.length) return "";
+    var hits = PRICES.models.filter(function (m) {
+      var n = m.name.toLowerCase();
+      return want.every(function (w) { return n.indexOf(w) >= 0; });
+    });
+    var exact = hits.filter(function (m) { return m.name.toLowerCase() === String(c.variant || "").toLowerCase() || m.name.toLowerCase() === fuCar(c).toLowerCase(); });
+    if (exact.length === 1) return exact[0].name;
+    return hits.length === 1 ? hits[0].name : "";
+  }
+  function applyFu(sel) {
+    var c = FU[Number(sel.value)]; if (sel.value === "" || !c || !current) return;
+    var d = current.data, set = {}; try { set = JSON.parse(localStorage.getItem("fuc.settings")) || {}; } catch (e) { /* none */ }
+    d.customer = String(c.name).toUpperCase();
+    d.regno = fuRegNo(c);
+    d.regdate = /^\d{4}-\d{2}-\d{2}$/.test(c.registerDate || "") ? c.registerDate : "";
+    if (!d.sa && set.name) d.sa = String(set.name).toUpperCase();
+    var ym = (d.regdate || "").slice(0, 7);
+    if (ym) d.month = MONTHS[Number(ym.slice(5)) - 1] + " " + ym.slice(0, 4);
+    var model = matchModel(c);
+    d.model = model || fuCar(c).toUpperCase();
+    var mm = modelByName(model);
+    if (mm) d.otr = fmt2(mm.otr);
+    fillForm(d); scheduleSave();
+    toast(model ? "Filled from Follow Up Cust" : "Filled. Check the model: no exact match in the price list.");
+    sel.value = "";
+  }
+  addEventListener("storage", function (e) { if (e.key === "fuc.data") refreshFu(); });
+
   function emptyForm() { return { regdate: "" }; }
   function fillForm(data) {
-    populateModels();
+    populateModels(); refreshFu();
     document.querySelectorAll("#form [data-k]").forEach(function (i) {
       var v = data[i.getAttribute("data-k")]; v = v === undefined || v === null ? "" : v;
       if (i.tagName === "SELECT" && v && !Array.prototype.some.call(i.options, function (o) { return o.value === v; })) i.appendChild(el("option", { value: v, text: v }));
