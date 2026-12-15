@@ -1,5 +1,5 @@
 /* Offline cache for the SA Calc app. Bump VERSION when files change. */
-var VERSION = "sacalc-v16";
+var VERSION = "sacalc-v17";
 var FILES = ["./", "index.html", "style.css", "app.js", "config.js", "drive.js", "vendor/jspdf.umd.min.js",
   "manifest.webmanifest", "prices.json", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png"];
 

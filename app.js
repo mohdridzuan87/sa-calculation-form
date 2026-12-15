@@ -205,14 +205,21 @@
   /* ---------- loan amount + insurance from the VSO Order of the same customer (localStorage "vso.orders.v1", same origin) ---------- */
   function onlyLetters(s) { return String(s || "").toUpperCase().replace(/[^A-Z]/g, ""); }
   function tail9(s) { var d = String(s || "").replace(/\D/g, ""); return d.length >= 8 ? d.slice(-9) : ""; }
-  function vsoFor(c) {
-    var list = []; try { list = JSON.parse(localStorage.getItem("vso.orders.v1")) || []; } catch (e) { /* none */ }
-    var n = onlyLetters(c.name), p = tail9(c.phone);
-    var hits = (Array.isArray(list) ? list : []).filter(function (o) {
-      var d = o && o.data; if (!d) return false;
-      return (p && tail9(d.tel_mobile) === p) || (n && onlyLetters(d.name) === n);
-    }).sort(function (a, b) { return (b.updated || 0) - (a.updated || 0); });
-    return hits[0] ? hits[0].data : null;
+  function readList(key) { try { var a = JSON.parse(localStorage.getItem(key)); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  /* Loan + net insurance of this customer from the other apps on this phone, newest first: VSO Order and Payment Breakdown.
+     Matched by phone number or exact name (letters only). */
+  function otherSources(c) {
+    var n = onlyLetters(c.name), p = tail9(c.phone), out = [];
+    function same(name, phone) { return (p && tail9(phone) === p) || (n && onlyLetters(name) === n); }
+    readList("vso.orders.v1").forEach(function (o) {
+      var d = o && o.data; if (!d || !same(d.name, d.tel_mobile)) return;
+      out.push({ from: "VSO Order", updated: o.updated || 0, loan: num(d.loan), ins: num(d.ins_prem) * (1 - num(d.ncd) / 100), booking: num(d.booking) });
+    });
+    readList("breakdown.forms.v1").forEach(function (o) {
+      var d = o && o.data; if (!d || o.deleted || !same(d.customer, d.phone)) return;
+      out.push({ from: "Payment Breakdown", updated: o.updated || 0, loan: num(d.loan), ins: num(d.insurance), booking: num(d.booking) });
+    });
+    return out.sort(function (a, b) { return b.updated - a.updated; });
   }
   function applyFu(sel) {
     var c = FU[Number(sel.value)]; if (sel.value === "" || !c || !current) return;
@@ -228,18 +235,20 @@
     var mm = modelByName(model);
     if (mm) d.otr = fmt2(mm.otr);
     autoRebate(d, model, true);
-    /* loan + net insurance (premium less NCD) come from the matching VSO order; they belong to this customer, so reset them first */
-    d.loan = ""; d.ins = "";
-    var v = vsoFor(c);
-    if (v) {
-      var loan = num(v.loan), ins = num(v.ins_prem) * (1 - num(v.ncd) / 100);
-      if (loan > 0) d.loan = fmt2(loan);
-      if (ins > 0) d.ins = fmt2(Math.round(ins * 100) / 100);
-    }
+    /* loan + net insurance belong to this customer, so reset them, then take the newest value found in VSO Order / Payment Breakdown */
+    d.loan = ""; d.ins = ""; d.booking = "";
+    var src = otherSources(c), used = [];
+    function newest(k) { return src.filter(function (s) { return s[k] > 0; })[0]; }
+    function note(s) { if (s && used.indexOf(s.from) < 0) used.push(s.from); }
+    var l = newest("loan"), i = newest("ins"), b = newest("booking");
+    if (l) d.loan = fmt2(l.loan);
+    if (i) d.ins = fmt2(Math.round(i.ins * 100) / 100);
+    if (b) d.booking = fmt2(b.booking);
+    note(l); note(i); note(b);
     fillForm(d); scheduleSave();
     toast(!model ? "Filled. Check the model: no exact match in the price list."
-      : !v ? "Filled. No VSO order found for this customer, so loan and insurance are blank."
-      : "Filled from Follow Up Cust and VSO Order");
+      : !used.length ? "Filled. No VSO Order or Payment Breakdown found for this customer, so loan, insurance and booking are blank."
+      : "Filled from Follow Up Cust and " + used.join(" + "));
     sel.value = "";
   }
   addEventListener("storage", function (e) { if (e.key === "fuc.data") refreshFu(); });
