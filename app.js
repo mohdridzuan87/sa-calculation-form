@@ -1,4 +1,4 @@
-/* SA Calculation Form app - UI, local storage, PDF export */
+/* Broker Claim app (SA and broker commission calculations form) - UI, local storage, PDF export */
 (function () {
   "use strict";
   var STORE = "sacalc.forms.v1";
@@ -360,7 +360,7 @@
   function showList() {
     saveCurrent(); current = null;
     $("listView").hidden = false; $("editView").hidden = true; $("editBar").hidden = true;
-    $("backBtn").hidden = true; $("title").textContent = "SA & Broker Comm Claim"; document.querySelector(".brand").hidden = false;
+    $("backBtn").hidden = true; $("title").textContent = "Broker Claim"; document.querySelector(".brand").hidden = false;
     renderList(); window.scrollTo(0, 0);
   }
   function renderList() {
@@ -395,7 +395,7 @@
     var o = forms.find(function (x) { return x.id === id && !x.del; }); if (!o) return;
     current = o;
     $("listView").hidden = true; $("editView").hidden = false; $("editBar").hidden = false;
-    $("backBtn").hidden = false; $("title").textContent = "SA/Broker Commission Calculation"; document.querySelector(".brand").hidden = true;
+    $("backBtn").hidden = false; $("title").textContent = "Broker Claim"; document.querySelector(".brand").hidden = true;
     fillForm(o.data); window.scrollTo(0, 0); location.hash = "#edit";
   }
   function newForm() {
@@ -431,7 +431,7 @@
       var f = files[0];
       return (f ? D.read(f.id) : Promise.resolve(null)).then(function (data) {
         mergeRemote(data && data.records);
-        var body = { app: "SA & Broker Comm Claim", saved: Date.now(), records: forms };
+        var body = { app: "Broker Claim", saved: Date.now(), records: forms };
         return f ? D.update(f.id, body) : D.create(body);
       });
     }).then(function () { return D.email().then(function (m) { if (m) localStorage.setItem(SYNCMAIL, m); }); })

@@ -1,7 +1,7 @@
 {
-  "name": "SA & Broker Comm Claim",
-  "short_name": "SA & Broker Comm Claim",
-  "description": "Fill the SA Calculations Form and export an A4 PDF.",
+  "name": "Broker Claim",
+  "short_name": "Broker Claim",
+  "description": "Fill the SA and broker commission calculations form and export an A4 PDF.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
