@@ -78,6 +78,7 @@
       M("dp1", "Less Downpayment - 1"), M("dp2", "Less Downpayment - 2"), M("dp3", "Less Downpayment - 3"),
       M("extra", "Less Extra Discounting"), M("broker_claims", "Broker Claims")] },
     { title: "3. Broker details", fields: [
+      { type: "broker", label: "Use a previous broker" },
       T("b_name", "Name"), T("b_ic", "IC"), T("b_bank", "Bank"),
       T("b_acct", "Account", { mode: "numeric" }), { hint: "Include front/back IC and bank statement." }] }
   ];
@@ -115,6 +116,10 @@
       return el("label", { class: "f" }, [el("span", { text: f.label }), el("select", { "data-fu": "1" }),
         el("div", { class: "hint", id: "fuNote" })]);
     }
+    if (f.type === "broker") {
+      return el("label", { class: "f" }, [el("span", { text: f.label }), el("select", { "data-bk": "1" }),
+        el("div", { class: "hint", id: "bkNote" })]);
+    }
     if (f.type === "select") {
       var sel = el("select", { "data-k": f.key });
       f.options.forEach(function (o) { sel.appendChild(el("option", { value: o, text: o || "- select -" })); });
@@ -140,6 +145,7 @@
     });
     form.addEventListener("change", function (e) {
       if (e.target.getAttribute("data-fu")) { applyFu(e.target); return; }
+      if (e.target.getAttribute("data-bk")) { applyBroker(e.target); return; }
       if (!e.target.getAttribute("data-my") || !current) return;
       var m = form.querySelector('[data-my="m"]').value, y = form.querySelector('[data-my="y"]').value;
       current.data.month = [m, y].filter(Boolean).join(" ");
@@ -253,9 +259,37 @@
   }
   addEventListener("storage", function (e) { if (e.key === "fuc.data") refreshFu(); });
 
+  /* ---------- previous brokers: every broker already keyed in a saved form (also those synced from other phones) ---------- */
+  var BK = [];
+  function refreshBrokers() {
+    var sel = document.querySelector('[data-bk]'); if (!sel) return;
+    var seen = {};
+    BK = live().filter(function (o) { return o.data && (o.data.b_name || o.data.b_ic); })
+      .sort(function (a, b) { return (b.updated || 0) - (a.updated || 0); })
+      .filter(function (o) {
+        var k = String(o.data.b_ic || "").replace(/\D/g, "") || onlyLetters(o.data.b_name);
+        if (!k || seen[k]) return false; seen[k] = 1; return true;
+      }).map(function (o) { return o.data; })
+      .sort(function (a, b) { return String(a.b_name || "").localeCompare(String(b.b_name || "")); });
+    sel.innerHTML = "";
+    sel.appendChild(el("option", { value: "", text: BK.length ? "- choose a broker -" : "No previous broker yet" }));
+    BK.forEach(function (b, i) {
+      var acct = String(b.b_acct || "").replace(/\D/g, ""), more = [b.b_bank, acct ? "..." + acct.slice(-4) : ""].filter(Boolean).join(" ");
+      sel.appendChild(el("option", { value: String(i), text: more ? (b.b_name || b.b_ic) + " | " + more : (b.b_name || b.b_ic) }));
+    });
+    sel.disabled = !BK.length; sel.value = "";
+    var note = $("bkNote"); if (note) note.textContent = BK.length ? "Fills name, IC, bank and account from a form you made before. You can edit after." : "Brokers you key in will appear here next time.";
+  }
+  function applyBroker(sel) {
+    var b = BK[Number(sel.value)]; if (sel.value === "" || !b || !current) return;
+    var d = current.data;
+    d.b_name = b.b_name || ""; d.b_ic = b.b_ic || ""; d.b_bank = b.b_bank || ""; d.b_acct = b.b_acct || "";
+    fillForm(d); scheduleSave(); toast("Broker details filled"); sel.value = "";
+  }
+
   function emptyForm() { return { regdate: "" }; }
   function fillForm(data) {
-    populateModels(); refreshFu();
+    populateModels(); refreshFu(); refreshBrokers();
     document.querySelectorAll("#form [data-k]").forEach(function (i) {
       var v = data[i.getAttribute("data-k")]; v = v === undefined || v === null ? "" : v;
       if (i.tagName === "SELECT" && v && !Array.prototype.some.call(i.options, function (o) { return o.value === v; })) i.appendChild(el("option", { value: v, text: v }));
